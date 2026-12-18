@@ -3,3 +3,7 @@ __pycache__/
 downloads/
 *.part
 *.ytdl
+cookies*.txt
+*.netrc
+.env
+.venv/

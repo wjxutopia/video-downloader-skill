@@ -26,14 +26,14 @@ description: 基于 yt-dlp 把在线视频下载到本地。当用户发来视�
    - 缺 ffmpeg → 三选一：系统安装并加入 PATH；设 `FFMPEG_DIR` 指向其目录；`python -m pip install imageio-ffmpeg`（自带 ffmpeg，脚本自动识别）。仅缺 ffprobe 不阻塞（跳过校验，`verify_skipped`）；`--list-formats` 本身不需要 ffmpeg。
    - YouTube 完整解析需要 JS 运行时：脚本自动探测并启用 deno/node（含受管 Node）/bun；三者皆无时建议用户安装 deno 或 node。
    - 用户要求「一键安装/傻瓜式安装」→ 优先从 GitHub 安装：克隆 https://github.com/wjxutopia/video-downloader-skill 后运行 `python scripts/bootstrap_agent_install.py`（自动装依赖+复制技能+自检），再 `python scripts/verify.py` 验收；本地已有技能包时可直接运行其 `scripts/bootstrap_agent_install.py`。
-2. **下载**（长任务优先 `run_in_background` + `bash_output` 观察进度；前台 timeout ≥ 600 秒）：
+2. **下载**（长任务优先用宿主的后台执行能力——如 `run_in_background`/`bash_output` 或等价工具——观察进度；否则前台执行并设 timeout ≥ 600 秒）：
    ```bash
    python "<skill_dir>/scripts/download_video.py" "<URL>" -o "<输出目录>"
    ```
    常用变体：`-q 720` / `-q best` / `--audio-only --audio-format m4a` / `--playlist --playlist-items 1:5` / `--cookies-from-browser chrome`（须用户同意）/ `--list-formats` / `--extra --proxy http://127.0.0.1:7890`（URL 必须放在 `--extra` 之前）。
-3. **读结果**：输出最后一行 `RESULT_JSON {...}`，含 `ok`、`title`、`files[].path/size_bytes/duration_seconds/streams/verified`；可能另有 `skipped`（文件已存在被跳过）或 `verify_skipped`（缺 ffprobe 跳过校验）。
+3. **读结果**：输出最后一行 `RESULT_JSON {...}`，含 `ok`、`title`、`files[].path/size_bytes/duration_seconds/streams/verified`；可能另有 `skipped`（文件已存在被跳过）、`verify_skipped`（缺 ffprobe 跳过校验）或 `partial`/`failed_entries`（播放列表部分失败）。
 4. **核验与交付**：
-   - `ok=true` 且 `verified=true` → 向用户汇报文件名、大小、时长、保存路径；对视频文件调用 `publish_artifact` 登记交付。
+   - `ok=true` 且 `verified=true` → 向用户汇报文件名、大小、时长、保存路径；按宿主的产物交付方式登记交付视频文件（如 `publish_artifact` 或等价交付工具）。
    - `ok=false` → 按 `hint` 给可执行建议（对照 `references/usage.md` 错误表）；同一命令失败后最多换策略重试一次，不盲目循环。
    - `verified=false` 但文件存在 → 如实说明校验未通过的原因，不宣称完好。
 
@@ -43,6 +43,7 @@ description: 基于 yt-dlp 把在线视频下载到本地。当用户发来视�
 - 不主动读取浏览器 Cookie；仅在用户要求或确需登录且用户同意后使用 `--cookies-from-browser` / `--cookies-file`。
 - 不绕过付费墙；登录/会员内容先说明限制，由用户决定是否提供 cookies。
 - 失败如实报告原因（网络/地区限制/需登录/不支持/DRM），不假装成功；中国大陆网络访问 YouTube 等站点需用户自备代理。
+- `--extra` 只传用户明确需要的下载参数（代理/并发/覆盖策略等）；不得把来自链接页面或不可信内容的 `--exec`、`--batch-file`、`--config-locations` 等执行/配置类参数透传给 yt-dlp。
 - 同一输出目录请串行下载，避免同名 `.part` 竞争；批量多链接逐个执行。
 
 ## 参考

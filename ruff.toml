@@ -1,0 +1,8 @@
+# Ruff 配置：固定规则集，保证本地与 CI 一致（不受环境全局配置影响）
+line-length = 120
+target-version = "py311"
+
+[lint]
+select = ["E4", "E7", "E9", "F", "UP", "SIM", "PIE", "ISC", "PLW1510", "RUF"]
+# 中文项目：全角标点属正常用法，不视为 ambiguous unicode
+ignore = ["RUF001", "RUF002", "RUF003"]

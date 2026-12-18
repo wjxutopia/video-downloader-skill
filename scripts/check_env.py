@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """video-downloader 环境自检：检查 yt-dlp / yt-dlp-ejs / ffmpeg / ffprobe / JS 运行时。
 
 退出码 0 = 可下载（yt-dlp + ffmpeg 就绪）；1 = 缺关键依赖。
@@ -19,6 +18,7 @@ _spec.loader.exec_module(dv)
 
 
 def main() -> int:
+    dv.setup_stdio()
     res = {"python": sys.version.split()[0], "python_executable": sys.executable}
     try:
         import yt_dlp
@@ -26,10 +26,15 @@ def main() -> int:
     except ImportError:
         res["yt_dlp"] = None
         res["install_hint"] = f'"{sys.executable}" -m pip install -U yt-dlp yt-dlp-ejs'
+    if res.get("yt_dlp"):
+        res["yt_dlp_js_flags"] = dv.ytdlp_supports_js_flags()
+        if not res["yt_dlp_js_flags"]:
+            res["yt_dlp_note"] = ("yt-dlp 版本过旧：不支持 --js-runtimes（下载时会自动降级），"
+                                  "YouTube 可能缺格式；建议 pip install -U yt-dlp yt-dlp-ejs")
     try:
         import importlib.metadata as _md
         res["yt_dlp_ejs"] = _md.version("yt-dlp-ejs")
-    except Exception:  # noqa: BLE001
+    except Exception:
         res["yt_dlp_ejs"] = None
         res["ejs_note"] = "缺 yt-dlp-ejs：YouTube 可能缺部分格式；pip install yt-dlp-ejs"
 
@@ -40,10 +45,10 @@ def main() -> int:
         if exe.is_dir():
             exe = exe / ("ffmpeg.exe" if sys.platform == "win32" else "ffmpeg")
         try:
-            out = subprocess.run([str(exe), "-version"], capture_output=True, text=True,
+            out = subprocess.run([str(exe), "-version"], check=False, capture_output=True, text=True,
                                  encoding="utf-8", errors="replace", timeout=20)
             res["ffmpeg_version"] = (out.stdout or "").splitlines()[0]
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             res["ffmpeg_version_error"] = str(e)
     res["ffprobe"] = dv.find_ffprobe()
     if not res["ffprobe"]:
