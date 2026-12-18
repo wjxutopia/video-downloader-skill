@@ -13,8 +13,8 @@ description: 基于 yt-dlp 把在线视频下载到本地。当用户发来视�
 - 默认策略：单视频（自动 `--no-playlist`）、≤1080p、优先 mp4（ffmpeg 自动合并音视频）、输出到**当前会话工作目录下的 `downloads/`**；用户指定了保存目录就用 `-o` 传该目录。
 - 多个链接 → 逐个调用脚本，逐个汇报。
 - 只要音频 → `--audio-only`（默认转 mp3，可 `--audio-format m4a` 等）。
-- 用户明确要整个播放列表/合集 → `--playlist`；超过 20 条时脚本会拦截，需 `--playlist-items`（如 `1:10`）限定范围或先征得用户同意。
-- 需要字幕 → `--subs "zh.*,en"`，可加 `--embed-subs` 内嵌。
+- 用户明确要整个播放列表/合集 → `--playlist`；超过 20 条时脚本会拦截，需 `--playlist-items`（如 `1:10`）限定范围或先征得用户同意（指定 `--playlist-items` 会自动隐含 `--playlist`）。
+- 需要字幕 → `--subs "zh.*,en"`，可加 `--embed-subs` 内嵌（`--embed-subs`/`--auto-subs` 需配合 `--subs`）。
 
 ## 执行步骤
 
@@ -23,15 +23,15 @@ description: 基于 yt-dlp 把在线视频下载到本地。当用户发来视�
    python "<skill_dir>/scripts/check_env.py"
    ```
    - 缺 yt-dlp → `python -m pip install -U yt-dlp yt-dlp-ejs`；解析失败/站点报错时也优先升级 yt-dlp 再重试一次。
-   - 缺 ffmpeg → 三选一：系统安装并加入 PATH；设 `FFMPEG_DIR` 指向其目录；`python -m pip install imageio-ffmpeg`（自带 ffmpeg，脚本自动识别）。仅缺 ffprobe 不阻塞（跳过校验）。
+   - 缺 ffmpeg → 三选一：系统安装并加入 PATH；设 `FFMPEG_DIR` 指向其目录；`python -m pip install imageio-ffmpeg`（自带 ffmpeg，脚本自动识别）。仅缺 ffprobe 不阻塞（跳过校验，`verify_skipped`）；`--list-formats` 本身不需要 ffmpeg。
    - YouTube 完整解析需要 JS 运行时：脚本自动探测并启用 deno/node（含受管 Node）/bun；三者皆无时建议用户安装 deno 或 node。
    - 用户要求「一键安装/傻瓜式安装」→ 优先从 GitHub 安装：克隆 https://github.com/wjxutopia/video-downloader-skill 后运行 `python scripts/bootstrap_agent_install.py`（自动装依赖+复制技能+自检），再 `python scripts/verify.py` 验收；本地已有技能包时可直接运行其 `scripts/bootstrap_agent_install.py`。
 2. **下载**（长任务优先 `run_in_background` + `bash_output` 观察进度；前台 timeout ≥ 600 秒）：
    ```bash
    python "<skill_dir>/scripts/download_video.py" "<URL>" -o "<输出目录>"
    ```
-   常用变体：`-q 720` / `-q best` / `--audio-only --audio-format m4a` / `--playlist --playlist-items 1:5` / `--cookies-from-browser chrome`（须用户同意）/ `--list-formats` / `--extra --proxy http://127.0.0.1:7890`。
-3. **读结果**：输出最后一行 `RESULT_JSON {...}`，含 `ok`、`title`、`files[].path/size_bytes/duration_seconds/streams/verified`。
+   常用变体：`-q 720` / `-q best` / `--audio-only --audio-format m4a` / `--playlist --playlist-items 1:5` / `--cookies-from-browser chrome`（须用户同意）/ `--list-formats` / `--extra --proxy http://127.0.0.1:7890`（URL 必须放在 `--extra` 之前）。
+3. **读结果**：输出最后一行 `RESULT_JSON {...}`，含 `ok`、`title`、`files[].path/size_bytes/duration_seconds/streams/verified`；可能另有 `skipped`（文件已存在被跳过）或 `verify_skipped`（缺 ffprobe 跳过校验）。
 4. **核验与交付**：
    - `ok=true` 且 `verified=true` → 向用户汇报文件名、大小、时长、保存路径；对视频文件调用 `publish_artifact` 登记交付。
    - `ok=false` → 按 `hint` 给可执行建议（对照 `references/usage.md` 错误表）；同一命令失败后最多换策略重试一次，不盲目循环。
@@ -43,6 +43,7 @@ description: 基于 yt-dlp 把在线视频下载到本地。当用户发来视�
 - 不主动读取浏览器 Cookie；仅在用户要求或确需登录且用户同意后使用 `--cookies-from-browser` / `--cookies-file`。
 - 不绕过付费墙；登录/会员内容先说明限制，由用户决定是否提供 cookies。
 - 失败如实报告原因（网络/地区限制/需登录/不支持/DRM），不假装成功；中国大陆网络访问 YouTube 等站点需用户自备代理。
+- 同一输出目录请串行下载，避免同名 `.part` 竞争；批量多链接逐个执行。
 
 ## 参考
 

@@ -18,14 +18,21 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
+import time
 from collections import deque
 from pathlib import Path
 
 FILE_MARK = "VIDEO_FILE:"
 AUDIO_FORMATS = ("mp3", "m4a", "opus", "flac", "wav")
+SENSITIVE_FLAGS = {
+    "--add-header", "--cookies", "--username", "--password", "--video-password",
+    "--proxy", "--netrc-file", "--client-certificate", "--client-certificate-key",
+}
+SECRET_RE = re.compile(r"(?i)(cookie:|authorization:|password=|token=|secret=)")
 
 
 def emit(obj: dict) -> None:
@@ -41,6 +48,22 @@ def die(msg: str, hint: str | None = None, **extra) -> None:
     sys.exit(1)
 
 
+def redact(cmd: list[str]) -> str:
+    """回显命令时掩码敏感参数，避免 cookies/密码进入日志。"""
+    out, hide = [], False
+    for a in cmd:
+        if hide:
+            out.append("***")
+            hide = False
+            continue
+        if a in SENSITIVE_FLAGS:
+            out.append(a)
+            hide = True
+            continue
+        out.append("***" if SECRET_RE.search(a) else a)
+    return " ".join(out)
+
+
 def classify_error(text: str) -> str:
     """把 yt-dlp 常见报错映射成可执行建议。"""
     t = text.lower()
@@ -51,6 +74,8 @@ def classify_error(text: str) -> str:
                 "（或 edge/firefox）或 --cookies-file cookies.txt 重试。")
     if "private video" in t:
         return "私有视频，仅所有者可见，无法下载。"
+    if "is not a valid url" in t:
+        return "链接格式不正确：请提供以 http:// 或 https:// 开头的视频页面链接。"
     if "video unavailable" in t or "has been removed" in t or "not available" in t:
         return "视频不可用/已删除，或受地区限制；可尝试对应地区的代理网络。"
     if "403" in t:
@@ -59,8 +84,10 @@ def classify_error(text: str) -> str:
         return "HTTP 429 被限流：稍后再试，或降低分片并发（--extra -N 1）。"
     if "unsupported url" in t:
         return "链接不受支持或解析器过期：先升级 yt-dlp；确认链接是视频页而非频道/主页。"
-    if ("getaddrinfo" in t or "timed out" in t or "connection" in t
-            or "network" in t or "unable to download webpage" in t):
+    if "getaddrinfo" in t or "name or service not known" in t:
+        return "域名无法解析：检查链接拼写；若站点需代理，请配置代理后重试（--extra --proxy ...）。"
+    if ("timed out" in t or "connection" in t or "network" in t
+            or "unable to download webpage" in t):
         return "网络问题：YouTube 等站点在中国大陆网络需代理；检查代理/VPN 后重试（--extra --proxy ...）。"
     if "ffmpeg" in t:
         return "ffmpeg 缺失或过旧：安装/升级 ffmpeg 并加入 PATH（或设 FFMPEG_DIR 指向其目录）。"
@@ -68,30 +95,38 @@ def classify_error(text: str) -> str:
 
 
 def parse_args(argv=None):
-    p = argparse.ArgumentParser(description="基于 yt-dlp 的在线视频本地下载器（video-downloader skill）")
+    p = argparse.ArgumentParser(
+        description="基于 yt-dlp 的在线视频本地下载器（video-downloader skill）",
+        epilog="注意：--extra 之后的参数会原样传给 yt-dlp，URL 必须放在 --extra 之前。")
     p.add_argument("url", help="视频页面链接（或播放列表链接）")
     p.add_argument("-o", "--outdir", default=None, help="输出目录，默认当前工作目录下的 downloads")
     p.add_argument("-q", "--quality", default="1080",
                    help="best/worst 或高度上限：1080/720/480/360 等，默认 1080")
     p.add_argument("--audio-only", action="store_true", help="只提取音频")
     p.add_argument("--audio-format", default="mp3", choices=AUDIO_FORMATS, help="音频格式（默认 mp3）")
-    p.add_argument("--playlist", action="store_true", help="下载整个播放列表（默认只下单视频）")
-    p.add_argument("--playlist-items", default=None, help="播放列表条目，如 1:5 或 1,3,7")
+    p.add_argument("--playlist", action="store_true",
+                   help="下载整个播放列表（默认只下单视频；指定 --playlist-items 时自动启用）")
+    p.add_argument("--playlist-items", default=None, help="播放列表条目，如 1:5 或 1,3,7（隐含 --playlist）")
     p.add_argument("--filename", default=None,
                    help="yt-dlp 输出模板，默认 '%%(title).120B [%%(id)s].%%(ext)s'")
     p.add_argument("--subs", default=None, help="下载字幕并指定语言，如 'zh.*,en'")
-    p.add_argument("--auto-subs", action="store_true", help="使用自动生成字幕（配合 --subs）")
-    p.add_argument("--embed-subs", action="store_true", help="把字幕内嵌进视频文件（需 ffmpeg）")
+    p.add_argument("--auto-subs", action="store_true", help="使用自动生成字幕（需配合 --subs）")
+    p.add_argument("--embed-subs", action="store_true", help="把字幕内嵌进视频文件（需配合 --subs，需 ffmpeg）")
     p.add_argument("--cookies-from-browser", default=None,
                    help="从浏览器读取 cookies：chrome/edge/firefox 等（须用户同意）")
     p.add_argument("--cookies-file", default=None, help="Netscape 格式 cookies.txt 路径")
-    p.add_argument("--list-formats", action="store_true", help="只列出可用格式，不下载")
+    p.add_argument("--list-formats", action="store_true", help="只列出可用格式，不下载（无需 ffmpeg）")
     p.add_argument("--skip-verify", action="store_true", help="跳过 ffprobe 完整性校验")
-    p.add_argument("--extra", nargs=argparse.REMAINDER, default=[], help="其余参数原样透传给 yt-dlp（放最后）")
+    p.add_argument("--extra", nargs=argparse.REMAINDER, default=[],
+                   help="其余参数原样透传给 yt-dlp（放最后，URL 放它之前）")
     a = p.parse_args(argv)
     if a.quality not in ("best", "worst"):
         if not a.quality.isdigit() or int(a.quality) <= 0:
             p.error("--quality 只支持 best/worst 或正整数高度（如 1080）")
+    if a.playlist_items and not a.playlist:
+        a.playlist = True  # 指定了条目范围即隐含播放列表，避免 -I 被静默丢弃
+    if (a.embed_subs or a.auto_subs) and not a.subs:
+        p.error("--embed-subs / --auto-subs 需配合 --subs 使用，例如 --subs \"zh.*,en\" --embed-subs")
     return a
 
 
@@ -99,12 +134,15 @@ def find_ffmpeg_location() -> str | None:
     """跨平台定位 ffmpeg：FFMPEG_DIR > PATH > 常见安装位置 > imageio-ffmpeg。
 
     返回目录或可执行文件路径（yt-dlp --ffmpeg-location 两者皆接受）。
-    imageio-ffmpeg 的二进制名不是 'ffmpeg'，故直接返回其可执行文件路径。
+    FFMPEG_DIR 指向目录时会校验其中确有 ffmpeg，避免假阳性。
     """
+    name = "ffmpeg.exe" if os.name == "nt" else "ffmpeg"
     env = os.environ.get("FFMPEG_DIR")
     if env:
         p = Path(env)
-        if p.is_file() or p.is_dir():
+        if p.is_file():
+            return str(p)
+        if p.is_dir() and (p / name).is_file():
             return str(p)
     exe = shutil.which("ffmpeg")
     if exe:
@@ -119,7 +157,6 @@ def find_ffmpeg_location() -> str | None:
     else:
         candidates += [Path("/usr/local/bin"), Path("/opt/homebrew/bin"),
                        Path("/usr/bin"), Path("/snap/bin")]
-    name = "ffmpeg.exe" if os.name == "nt" else "ffmpeg"
     for d in candidates:
         try:
             if (d / name).is_file():
@@ -171,16 +208,17 @@ def build_args(a) -> list[str]:
     """组装 yt-dlp 命令行参数（不含解释器与 -m yt_dlp 前缀）。"""
     outdir = Path(a.outdir).resolve() if a.outdir else (Path.cwd() / "downloads").resolve()
     cmd = [
-        "--newline", "--no-colors",
+        "--newline", "--no-colors", "--progress",
         "--socket-timeout", "30",
         "--retries", "5", "--fragment-retries", "5",
         "-N", "4",
-        "--windows-filenames",
         "--no-abort-on-error",
         "-P", str(outdir),
         "-o", a.filename or "%(title).120B [%(id)s].%(ext)s",
         "--print", "after_move:" + FILE_MARK + "%(filepath)s",
     ]
+    if os.name == "nt":
+        cmd.append("--windows-filenames")  # 仅 Windows 需要；避免在 macOS/Linux 改写合法字符
     ffloc = find_ffmpeg_location()
     if ffloc:
         cmd += ["--ffmpeg-location", ffloc]
@@ -190,6 +228,7 @@ def build_args(a) -> list[str]:
     if a.cookies_file:
         cmd += ["--cookies", a.cookies_file]
     if a.list_formats:
+        cmd += list(a.extra or [])
         return cmd + ["-F", a.url]
     if a.audio_only:
         cmd += ["-f", "bestaudio/best", "-x", "--audio-format", a.audio_format]
@@ -219,10 +258,10 @@ def build_args(a) -> list[str]:
 
 
 def probe_file(path: Path) -> dict:
-    """用 ffprobe 校验文件可解码、有时长、含音视频流。"""
+    """用 ffprobe 校验文件可解码、有时长、含音视频流；缺 ffprobe 时标记 verify_skipped。"""
     ffprobe = find_ffprobe()
     if not ffprobe:
-        return {"verified": False, "verify_note": "ffprobe 缺失，跳过校验"}
+        return {"verified": False, "verify_skipped": True, "verify_note": "ffprobe 缺失，跳过校验"}
     try:
         p = subprocess.run(
             [ffprobe, "-v", "error", "-show_entries",
@@ -276,21 +315,33 @@ def main(argv=None) -> int:
         import yt_dlp  # noqa: F401
     except ImportError:
         die("缺少依赖 yt-dlp", hint=f'先运行: "{sys.executable}" -m pip install -U yt-dlp yt-dlp-ejs')
-    if not find_ffmpeg_location():
-        die("缺少 ffmpeg（合并/转码需要）",
-            hint="安装 ffmpeg 并加入 PATH，或设环境变量 FFMPEG_DIR 指向其目录；"
-                 "无管理员权限时可 pip install imageio-ffmpeg（自带 ffmpeg）")
+
+    if not a.list_formats:
+        if not find_ffmpeg_location():
+            die("缺少 ffmpeg（合并/转码需要）",
+                hint="安装 ffmpeg 并加入 PATH，或设环境变量 FFMPEG_DIR 指向其目录；"
+                     "无管理员权限时可 pip install imageio-ffmpeg（自带 ffmpeg）")
     outdir = Path(a.outdir).resolve() if a.outdir else (Path.cwd() / "downloads").resolve()
-    outdir.mkdir(parents=True, exist_ok=True)
+    if not a.list_formats:
+        outdir.mkdir(parents=True, exist_ok=True)
 
     title, extractor, count = None, None, None
     if not a.list_formats:
-        try:
-            info = fetch_meta(a)
-        except Exception as e:  # noqa: BLE001
-            die(f"解析视频信息失败: {e}", hint=classify_error(str(e)))
-        if not info:
-            die("未能解析视频信息", hint="确认链接是视频页；或升级 yt-dlp 后重试")
+        info, last_err = None, None
+        for attempt in range(3):
+            try:
+                info = fetch_meta(a)
+                break
+            except Exception as e:  # noqa: BLE001
+                last_err = e
+                if attempt < 2:
+                    time.sleep(1.5 * (attempt + 1))
+        if info is None:
+            if a.playlist:
+                die(f"解析视频信息失败: {last_err}", hint=classify_error(str(last_err)))
+            # 单视频：元数据失败不阻塞下载，yt-dlp 下载阶段自带重试
+            print(f"[video-downloader] 警告：元数据解析失败（{last_err}），直接进入下载阶段", flush=True)
+            info = {}
         title = info.get("title")
         extractor = info.get("extractor_key")
         if info.get("_type") == "playlist":
@@ -301,25 +352,32 @@ def main(argv=None) -> int:
                     hint="请用 --playlist-items 指定范围（如 1:10），或先征得用户同意再全量下载")
 
     cmd = [sys.executable, "-m", "yt_dlp"] + build_args(a)
-    print("[video-downloader] " + " ".join(cmd), flush=True)
+    print("[video-downloader] " + redact(cmd), flush=True)
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             text=True, encoding="utf-8", errors="replace", bufsize=1)
-    files, tail = [], deque(maxlen=30)
+    files, skipped, tail = [], [], deque(maxlen=30)
     for line in proc.stdout:
         line = line.rstrip("\r\n")
         print(line, flush=True)
         if line.startswith(FILE_MARK):
             files.append(line[len(FILE_MARK):])
+            continue
+        m = re.match(r"^\[download\] (.+) has already been downloaded$", line)
+        if m:
+            skipped.append(m.group(1))
         else:
             tail.append(line)
     rc = proc.wait()
 
     if a.list_formats:
-        emit({"ok": rc == 0, "mode": "list-formats", "url": a.url})
+        emit({"ok": rc == 0, "mode": "list-formats", "url": a.url,
+              "note": "可用格式见上方 -F 输出"})
         return 0 if rc == 0 else 1
     if rc != 0 and not files:
         die(f"yt-dlp 退出码 {rc}", hint=classify_error("\n".join(tail)),
             log_tail=list(tail)[-15:])
+    if not files and skipped:
+        files = list(dict.fromkeys(skipped))  # 文件已存在被跳过：按成品路径返回
     if not files:
         joined = "\n".join(tail)
         hint = ("目标文件已存在，yt-dlp 跳过下载：加 --extra --force-overwrites 或换一个 -o 输出目录"
@@ -333,6 +391,8 @@ def main(argv=None) -> int:
             results.append({"path": fp, "missing": True})
             continue
         item = {"path": str(f), "size_bytes": f.stat().st_size}
+        if fp in skipped:
+            item["skipped"] = True
         if not a.skip_verify:
             item.update(probe_file(f))
         results.append(item)
@@ -341,6 +401,8 @@ def main(argv=None) -> int:
            "output_dir": str(outdir), "files": results}
     if count is not None:
         out["playlist_entries"] = count
+    if any(r.get("skipped") for r in results):
+        out["skipped"] = True
     if rc != 0:
         out["partial"] = True
         out["hint"] = classify_error("\n".join(tail))

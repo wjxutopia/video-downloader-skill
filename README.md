@@ -9,6 +9,7 @@
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Powered by yt-dlp](https://img.shields.io/badge/powered%20by-yt--dlp-red?logo=youtube&logoColor=white)](https://github.com/yt-dlp/yt-dlp)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey)](#-安装)
+[![Tests](https://github.com/wjxutopia/video-downloader-skill/actions/workflows/tests.yml/badge.svg)](https://github.com/wjxutopia/video-downloader-skill/actions/workflows/tests.yml)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen)](#-贡献)
 
 [⚡ 一键安装](#-一键安装给-agent-的一句话) · [📦 手动安装](#-手动安装) · [🚀 使用](#-使用) · [🛠 参数](#-参数参考) · [❓ 排错](#-排错) · [🤝 贡献](#-贡献)
@@ -97,8 +98,10 @@ git clone https://github.com/wjxutopia/video-downloader-skill.git \
 ### Windows
 
 ```powershell
-winget install Python.Python.3.12 Gyan.FFmpeg OpenJS.NodeJS   # 1. 运行时
-python -m pip install -U yt-dlp yt-dlp-ejs                    # 2. 下载引擎
+winget install -e --id Python.Python.3.12                  # 1. 运行时
+winget install -e --id Gyan.FFmpeg
+winget install -e --id OpenJS.NodeJS
+python -m pip install -U yt-dlp yt-dlp-ejs                 # 2. 下载引擎
 git clone https://github.com/wjxutopia/video-downloader-skill.git; python video-downloader-skill\scripts\bootstrap_agent_install.py --skip-deps   # 3. 装技能
 ```
 
@@ -121,7 +124,7 @@ git clone https://github.com/wjxutopia/video-downloader-skill.git && python3 vid
 | yt-dlp | 解析与下载 | 必需 | `pip install -U yt-dlp` |
 | yt-dlp-ejs | YouTube n-challenge 本地求解器 | YouTube 推荐 | `pip install -U yt-dlp-ejs` |
 | ffmpeg | 合并音视频 / 转码 / 内嵌字幕 | 必需（三选一） | 系统安装 / `FFMPEG_DIR` / `pip install imageio-ffmpeg` |
-| ffprobe | 下载后完整性校验 | 可选 | 随 ffmpeg 附带；缺失仅跳过校验 |
+| ffprobe | 下载后完整性校验 | 可选 | 随 ffmpeg 附带；缺失仅跳过校验（验收不判失败） |
 | JS 运行时 (deno/node/bun) | YouTube 完整解析 | YouTube 必需 | 自动探测；建议 `brew/winget install node` |
 
 ---
@@ -162,15 +165,15 @@ python scripts/download_video.py URL --extra --proxy http://127.0.0.1:7890
 | `--audio-only` | 只提取音频 | 关 |
 | `--audio-format` | mp3/m4a/opus/flac/wav | mp3 |
 | `--playlist` | 下载整个播放列表 | 关（单视频） |
-| `--playlist-items` | 条目范围 `1:5` / `1,3,7` | 无 |
+| `--playlist-items` | 条目范围 `1:5` / `1,3,7`（隐含 `--playlist`） | 无 |
 | `--filename` | yt-dlp 输出模板 | `%(title).120B [%(id)s].%(ext)s` |
-| `--subs` / `--auto-subs` / `--embed-subs` | 字幕语言 / 自动字幕 / 内嵌 | 无 |
+| `--subs` / `--auto-subs` / `--embed-subs` | 字幕语言 / 自动字幕 / 内嵌（后两者需配合 `--subs`） | 无 |
 | `--cookies-from-browser` / `--cookies-file` | 浏览器 cookies / cookies.txt（须用户同意） | 无 |
 | `--list-formats` | 只列格式不下载 | 关 |
 | `--skip-verify` | 跳过 ffprobe 校验 | 关 |
 | `--extra ...` | 其余参数透传 yt-dlp（放最后） | 无 |
 
-固定策略：进度换行输出 · 30s 网络超时 · 重试 5 次 · 分片并发 4 · Windows 兼容文件名 · 播放列表单项失败不中断 · `after_move` 精确定位成品。
+固定策略：实时进度（`--progress`，下载中可见 %/ETA）· 30s 网络超时 · 重试 5 次 · 分片并发 4 · Windows 兼容文件名（仅 Windows）· 播放列表单项失败不中断 · `after_move` 精确定位成品 · 敏感参数（cookies/密码/代理）回显掩码。同一输出目录请串行下载，避免同名 `.part` 竞争。
 
 ## 🧠 工作原理
 
@@ -197,7 +200,7 @@ python scripts/download_video.py URL --extra --proxy http://127.0.0.1:7890
 | `ffmpeg not found` | 装 ffmpeg 加 PATH / 设 `FFMPEG_DIR` / `pip install imageio-ffmpeg` |
 | 连接超时（YouTube/X） | 中国大陆需自备代理/VPN |
 | DRM 保护 | 无法下载，明确告知，不绕过 |
-| 文件已存在被跳过 | 加 `--extra --force-overwrites` 或换 `-o` 目录 |
+| 重复下载同一文件 | 默认重新下载/覆盖；`--extra --no-overwrites` 尽量避免覆盖（分离流仍可能重下，`RESULT_JSON` 可能带 `skipped:true`） |
 | YouTube 缺格式 | 装 JS 运行时（node/deno）+ `yt-dlp-ejs` |
 
 ## 🗂 项目结构
@@ -211,7 +214,7 @@ video-downloader-skill/
 │   ├── bootstrap_agent_install.py # 一键安装
 │   └── verify.py                  # 端到端验收（离线测试+真实下载）
 ├── references/usage.md            # 参数/错误/平台注意
-├── tests/test_download_video.py   # 20 项离线单元测试
+├── tests/test_download_video.py   # 25 项离线单元测试
 ├── install.ps1 / install.sh       # 仅复制技能
 ├── LICENSE / LICENSE-NOTICE.md
 └── README.md
@@ -220,9 +223,9 @@ video-downloader-skill/
 ## 🧪 测试与验收
 
 ```bash
-python tests/test_download_video.py   # 20 项离线单元测试（不联网）
+python tests/test_download_video.py   # 25 项离线单元测试（不联网）
 python scripts/check_env.py           # 环境自检 ready:true
-python scripts/verify.py              # 真实下载一条 19s 公开视频做端到端验收
+python scripts/verify.py              # 真实下载一条 19s 公开视频做端到端验收（无 ffprobe 时自动跳过校验）
 ```
 
 ## 🛡 安全与法律

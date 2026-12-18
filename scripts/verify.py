@@ -39,22 +39,30 @@ def main() -> int:
     print(tests.stderr or tests.stdout)
     tests_ok = tests.returncode == 0
 
-    dl_ok, dl_info = None, None
+    dl_ok, dl_info, dl_reason = None, None, None
     if not a.offline_only:
         print("== 3/3 真实下载验收 ==", flush=True)
         outdir = Path(a.outdir) if a.outdir else Path(tempfile.mkdtemp(prefix="vd-verify-"))
-        dl = subprocess.run([sys.executable, str(HERE / "download_video.py"), a.url, "-o", str(outdir)],
-                            capture_output=True, text=True, encoding="utf-8", errors="replace",
-                            timeout=600)
-        print(dl.stdout[-4000:])
-        for line in dl.stdout.splitlines():
+        try:
+            dl = subprocess.run([sys.executable, str(HERE / "download_video.py"), a.url, "-o", str(outdir)],
+                                capture_output=True, text=True, encoding="utf-8", errors="replace",
+                                timeout=600)
+            stdout, rc = dl.stdout, dl.returncode
+        except subprocess.TimeoutExpired as e:
+            stdout = e.stdout.decode("utf-8", "replace") if isinstance(e.stdout, bytes) else (e.stdout or "")
+            rc, dl_reason = None, "timeout(600s)"
+        print(stdout[-4000:])
+        for line in stdout.splitlines():
             if line.startswith("RESULT_JSON "):
                 dl_info = json.loads(line[len("RESULT_JSON "):])
         dl_ok = bool(dl_info and dl_info.get("ok")
-                     and all(f.get("verified") for f in dl_info.get("files", [])))
+                     and all(f.get("verified") or f.get("verify_skipped")
+                             for f in dl_info.get("files", [])))
+        if dl_ok is False and dl_reason is None:
+            dl_reason = "download_failed"
 
     summary = {"env_ready": env_ok, "unit_tests_passed": tests_ok,
-               "download_verified": dl_ok, "download": dl_info,
+               "download_verified": dl_ok, "download_reason": dl_reason, "download": dl_info,
                "overall": env_ok and tests_ok and (dl_ok if not a.offline_only else True)}
     print("VERIFY_JSON " + json.dumps(summary, ensure_ascii=False), flush=True)
     return 0 if summary["overall"] else 1

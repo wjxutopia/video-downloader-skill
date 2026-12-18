@@ -7,7 +7,7 @@
 - Python ≥ 3.10（系统 python 或 Agent 受管解释器均可），`yt-dlp`（`python -m pip install -U yt-dlp`，建议保持最新）
 - `yt-dlp-ejs`：YouTube n-challenge 本地求解器（`python -m pip install -U yt-dlp-ejs`）；缺失时 YouTube 可能缺部分格式
 - `ffmpeg`：合并分离的音视频流、音频转码、内嵌字幕必需。三选一：① 系统安装并加入 PATH；② 设 `FFMPEG_DIR` 指向其目录；③ `python -m pip install imageio-ffmpeg`（自带 ffmpeg，脚本自动识别，免管理员）。脚本还会自动扫描常见安装位置（Windows `C:\ffmpeg\bin`、`%LOCALAPPDATA%\ffmpeg\bin`、Program Files；macOS `/opt/homebrew/bin`、`/usr/local/bin`；Linux `/usr/bin`、`/snap/bin`）。
-- `ffprobe`（随 ffmpeg 发行）：可选，用于下载后完整性校验；缺失只跳过校验
+- `ffprobe`（随 ffmpeg 发行）：可选，用于下载后完整性校验；缺失只跳过校验（`verify_skipped`，验收不判失败）
 - JS 运行时（deno / node / bun 任一）：新版 yt-dlp 完整解析 YouTube 需要；脚本自动探测并启用（deno 优先，其次 node——含 Agent 受管 Node `BOX_AGENT_NODE` 或 PATH 中的 node，再次 bun），无需手动配置
 - 网络：中国大陆访问 YouTube/X 等需自备代理（`--extra --proxy ...`）
 
@@ -21,18 +21,18 @@
 | `--audio-only` | 只提取音频 | 关 |
 | `--audio-format` | mp3/m4a/opus/flac/wav | mp3 |
 | `--playlist` | 下载整个播放列表 | 关（单视频） |
-| `--playlist-items` | 条目范围，如 `1:5`、`1,3,7` | 无 |
+| `--playlist-items` | 条目范围，如 `1:5`、`1,3,7`（隐含 `--playlist`） | 无 |
 | `--filename` | yt-dlp 输出模板 | `%(title).120B [%(id)s].%(ext)s` |
 | `--subs` | 字幕语言，如 `zh.*,en` | 无 |
-| `--auto-subs` | 用自动生成字幕 | 关 |
-| `--embed-subs` | 字幕内嵌进视频 | 关 |
+| `--auto-subs` | 用自动生成字幕（需配合 `--subs`） | 关 |
+| `--embed-subs` | 字幕内嵌进视频（需配合 `--subs`，需 ffmpeg） | 关 |
 | `--cookies-from-browser` | chrome/edge/firefox…（须用户同意） | 无 |
 | `--cookies-file` | Netscape cookies.txt 路径 | 无 |
-| `--list-formats` | 只列可用格式不下载 | 关 |
+| `--list-formats` | 只列可用格式不下载（无需 ffmpeg） | 关 |
 | `--skip-verify` | 跳过 ffprobe 校验 | 关 |
 | `--extra ...` | 其余参数原样透传 yt-dlp（放最后） | 无 |
 
-固定策略：`--newline` 进度、30s 网络超时、重试 5 次、分片并发 4、Windows 兼容文件名、`--no-abort-on-error`（播放列表单项失败不中断）、`--print after_move:VIDEO_FILE:`（精确定位成品文件）。
+固定策略：`--newline --progress` 实时进度、30s 网络超时、重试 5 次、分片并发 4、Windows 兼容文件名（仅 Windows）、`--no-abort-on-error`（播放列表单项失败不中断）、`--print after_move:VIDEO_FILE:`（精确定位成品文件）、敏感参数回显掩码。同一输出目录请串行下载，避免同名 `.part` 竞争。
 
 ## 清晰度选择逻辑（默认 1080）
 
@@ -55,6 +55,8 @@ bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a] / bestvideo[height<=1080]+be
 ```
 
 - `verified=true`：ffprobe 确认可解码、时长>0；`verify_note` 说明未校验原因。
+- `verify_skipped=true`：环境缺 ffprobe，跳过校验（验收不判失败）。
+- `skipped=true`：目标文件已存在且 yt-dlp 跳过下载（行为随版本/格式而异）；路径仍返回。
 - `ok=false`：附 `error`、`hint`（可执行建议）、`log_tail`（最后 15 行日志）。
 - 播放列表部分失败：`ok=false, partial=true`，已成功文件仍列出。
 
@@ -71,6 +73,9 @@ bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a] / bestvideo[height<=1080]+be
 | 连接超时（YouTube/Twitter 等） | 中国大陆网络需代理/VPN；由用户自备 |
 | DRM 保护 | 无法下载，明确告知，不绕过 |
 | 下载很慢 | 站点限速属正常；可 `--extra -N 8` 提高分片并发（仍受站点限制） |
+| 重复下载同一文件 | 默认重新下载/覆盖；`--extra --no-overwrites` 尽量避免覆盖（分离流仍可能重下，可能带 `skipped:true`） |
+| `--extra` 报缺 url | `--extra` 会吞掉其后所有参数，URL 必须放在 `--extra` 之前 |
+| 无 ffmpeg 想先看格式 | `--list-formats` 不需要 ffmpeg；`--extra --proxy` 也会正常透传 |
 
 ## 平台注意
 

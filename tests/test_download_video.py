@@ -30,9 +30,30 @@ class BuildArgsTests(unittest.TestCase):
         self.assertIn("--no-playlist", cmd)
         self.assertIn("height<=1080", flag_value(cmd, "-f"))
         self.assertEqual(flag_value(cmd, "--merge-output-format"), "mp4")
-        self.assertIn("--windows-filenames", cmd)
+        self.assertIn("--progress", cmd)
+        if os.name == "nt":
+            self.assertIn("--windows-filenames", cmd)
+        else:
+            self.assertNotIn("--windows-filenames", cmd)
         self.assertTrue(any(x.startswith("after_move:" + dv.FILE_MARK) for x in cmd))
         self.assertEqual(cmd[-1], URL)
+
+    def test_playlist_items_implies_playlist(self):
+        a = dv.parse_args([URL, "--playlist-items", "1:3"])
+        self.assertTrue(a.playlist)
+        cmd = dv.build_args(a)
+        self.assertNotIn("--no-playlist", cmd)
+        self.assertEqual(flag_value(cmd, "-I"), "1:3")
+
+    def test_list_formats_keeps_extra(self):
+        cmd = dv.build_args(args(["--list-formats", "--extra", "--proxy", "http://127.0.0.1:7890"]))
+        self.assertIn("-F", cmd)
+        self.assertEqual(flag_value(cmd, "--proxy"), "http://127.0.0.1:7890")
+        self.assertEqual(cmd[-1], URL)
+
+    def test_embed_subs_requires_subs(self):
+        with self.assertRaises(SystemExit):
+            dv.parse_args([URL, "--embed-subs"])
 
     def test_quality_best_and_worst(self):
         self.assertEqual(flag_value(dv.build_args(args(["-q", "best"])), "-f"),
@@ -113,6 +134,19 @@ class ErrorHintTests(unittest.TestCase):
 
     def test_drm(self):
         self.assertIn("DRM", dv.classify_error("This video is DRM protected"))
+
+    def test_invalid_url(self):
+        self.assertIn("http", dv.classify_error("ERROR: 'hello' is not a valid URL"))
+
+
+class RedactTests(unittest.TestCase):
+    def test_masks_cookie_password_proxy(self):
+        cmd = ["python", "-m", "yt_dlp", "--add-header", "Cookie: SID=TOPSECRET123",
+               "--password", "p@ss", "--proxy", "http://u:p@127.0.0.1:7890", "URL"]
+        s = dv.redact(cmd)
+        self.assertNotIn("TOPSECRET123", s)
+        self.assertNotIn("p@ss", s)
+        self.assertNotIn("u:p@", s)
 
 
 class JsRuntimeTests(unittest.TestCase):

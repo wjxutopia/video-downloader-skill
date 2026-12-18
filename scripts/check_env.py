@@ -55,7 +55,8 @@ def main() -> int:
     if not js:
         res["js_note"] = "未找到 deno/node/bun：YouTube 解析可能缺格式，建议安装其一"
 
-    res["ready"] = bool(res.get("yt_dlp") and ffloc)
+    res["ready"] = bool(res.get("yt_dlp") and ffloc
+                        and res.get("ffmpeg_version") and not res.get("ffmpeg_version_error"))
     print(json.dumps(res, ensure_ascii=False, indent=2))
     return 0 if res["ready"] else 1
 

@@ -67,10 +67,14 @@ def main() -> int:
     if dest.resolve() == SKILL_SRC.resolve():
         print(f"[bootstrap] 源即目标（{dest}），跳过复制", flush=True)
     else:
+        tmp = skills_dir / ".video-downloader.tmp"
+        if tmp.exists():
+            shutil.rmtree(tmp)
+        shutil.copytree(SKILL_SRC, tmp,
+                        ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "downloads", ".git"))
         if dest.exists():
             shutil.rmtree(dest)
-        shutil.copytree(SKILL_SRC, dest,
-                        ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "downloads", ".git"))
+        tmp.rename(dest)  # 先复制到临时目录再替换，避免半安装
         print(f"[bootstrap] 已安装技能: {dest}", flush=True)
 
     rc = run([sys.executable, str(dest / "scripts" / "check_env.py")])
