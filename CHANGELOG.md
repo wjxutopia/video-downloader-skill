@@ -28,7 +28,7 @@
 - **确定性错误不再重试**：Unsupported URL / DRM / 私有视频等元数据失败立即终止，不空耗 3 次请求。
 - **JS 运行时探测补 quickjs**（优先级 deno > node > quickjs > bun，与上游一致）。
 - **离线单元测试 25 → 54 项**：新增主流程 RESULT_JSON 契约（成功/跳过/缺失/部分失败/守卫/不重试）、probe 流校验、URL 加固、cookies 规格拆分、JS 能力探测、redact 增强等用例。
-- **CI 强化**：Python 矩阵 3.11/3.13/3.14；新增 yt-dlp 安装 + import 冒烟步骤（可捕获 Python 版本下限类不兼容）；新增 ruff lint 步骤。
+- **CI 强化**：Python 矩阵 3.11/3.13/3.14；新增 yt-dlp 安装 + import 冒烟步骤（可捕获 Python 版本下限类不兼容）；新增 ruff lint 步骤；官方 actions 升级 checkout@v5 / setup-python@v6（消除 Node 20 弃用警告）。
 - **ruff 静态检查**：`ruff.toml` 固定规则集（忽略中文全角标点误报），修复全部风格问题（显式 `check=False`、`contextlib.suppress`、列表解包等）。
 - **.gitignore 补充** `cookies*.txt` / `*.netrc` / `.env` / `.venv/`，防止凭据误提交。
 - 本 CHANGELOG。
